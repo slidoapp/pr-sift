@@ -101,7 +101,7 @@ def test_analyze_ingest_and_reanalyze(fake_github, tmp_path, capsys):
     assert cli.main(["analyze", "o/r#7", "--out", str(out)]) == 0
     first = json.loads(out.read_text())
     assert first["pr"]["title"] == "Add retries"
-    assert first["counts"] == {"units": 6, "hidden": {"local-rename": 1}, "ranked": 0, "to_rank": 5}
+    assert first["counts"] == {"units": 6, "hidden": {"local-rename": 1}, "outside_lines": 5, "ranked": 0, "to_rank": 5}
     assert first["architecture"]["mermaid"].startswith("flowchart LR")
     assert {u["qualname"] for u in first["units"]} == {
         "app.client.<imports>", "app.client.fetch", "app.retry.<imports>", "app.retry.with_retry", "pyproject.toml",

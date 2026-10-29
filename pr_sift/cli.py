@@ -13,6 +13,7 @@ from pr_sift.analysis import analyze_revisions, ranking_input, report_data
 from pr_sift.config import ConfigError, load_agent_config
 from pr_sift.export import static_page
 from pr_sift.ranking import to_offsets, validate, validate_walkthrough
+from pr_sift.report import level_errors, page_data
 from pr_sift.server import ReportServer
 from pr_sift.store import Store
 
@@ -159,6 +160,11 @@ def cmd_ingest(args) -> int:
         for key in ("highlights", "sections"):
             ranking[key] = to_offsets(ranking.get(key) or [], old_lines, new_lines)
     store.save_rankings(data["units"], args.model or data.get("model"))
+    # The walkthrough's length depends on the code its units show, so it
+    # can only be checked against the stored rankings.
+    if errors := level_errors(store, row["id"], data["walkthrough"]):
+        print("error: invalid walkthrough:", *(f"  - {e}" for e in errors), sep="\n", file=sys.stderr)
+        return 1
     fingerprints = {u["qualname"]: u["fingerprint"] for u in all_units}
     walkthrough = [
         block | ({"fingerprint": fingerprints[block["unit"]]} if block["type"] == "code" else {})
@@ -171,10 +177,12 @@ def cmd_ingest(args) -> int:
     rankings = store.rankings(known)
     tiers = Counter(rankings[u["fingerprint"]]["tier"] for u in units if u["fingerprint"] in rankings)
     attention = Counter(rankings[u["fingerprint"]]["attention"] for u in units if u["fingerprint"] in rankings)
+    lengths = page_data(store, row["id"])["summary"]["levels"]
     print(
         f"{pr}: stored {len(data['units'])} rankings; "
         + ", ".join(f"{n} {t}" for t, n in sorted(tiers.items()))
-        + f"; {attention['skim']} to skim, {attention['hide']} hidden"
+        + f"; {attention['skim']} to skim, {attention['hide']} hidden; walkthrough "
+        + ", ".join(f"{lv['name'].lower()} ~{lv['minutes']} min" for lv in lengths)
     )
     return 0
 

@@ -579,6 +579,9 @@ table.diff tr.key-gap:hover td { color: var(--accent); }
 .story-code figcaption { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 13px; }
 .story-code figcaption .state { font-size: 12px; }
 .story-code.missing { color: var(--muted); font-style: italic; margin: 0 0 14px; }
+.story-code figcaption .story-review { margin-left: auto; padding: 0 8px; font-size: 12px; line-height: 20px; }
+.story-length { display: flex; justify-content: flex-end; margin: 0 0 8px; font-size: 13px; }
+p.story-length { margin: 0 0 8px; }
 .unit-link { color: inherit; }
 .unit-link:hover code { border-color: var(--accent); color: var(--accent); }
 .story-units { margin: 4px 0 18px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); }

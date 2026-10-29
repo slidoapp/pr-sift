@@ -6,7 +6,7 @@ from collections import Counter
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from pr_sift.diffs import numbered_diff
+from pr_sift.diffs import diff_rows, numbered_diff
 from pr_sift.folds import find_folds
 from pr_sift.graph import GraphDiff, build_graph, diff_graphs, graph_signals, to_mermaid
 from pr_sift.interfaces import InterfaceChange, annotate, diff_interfaces
@@ -23,6 +23,7 @@ class Analysis:
     units: list[Unit]
     interfaces: list[InterfaceChange]
     graph: GraphDiff
+    outside_lines: int = 0  # changed lines in no unit: blank lines and comments between them
 
 
 def analyze_revisions(git_dir: Path, base: str, head: str) -> Analysis:
@@ -48,7 +49,28 @@ def analyze_revisions(git_dir: Path, base: str, head: str) -> Analysis:
                 unit.signals += sorted(signals - set(unit.signals))
     hide_plain_imports(units)
 
-    return Analysis(units, interfaces, graph)
+    return Analysis(units, interfaces, graph, outside_lines(old_files, new_files, units))
+
+
+def outside_lines(old_files: dict[str, str], new_files: dict[str, str], units: list[Unit]) -> int:
+    """How many lines the file diffs change outside every unit, such as
+    the blank lines between two functions. GitHub counts them, so the
+    report does too."""
+    old_covered: dict[str, set[int]] = {}
+    new_covered: dict[str, set[int]] = {}
+    for unit in units:
+        old_covered.setdefault(unit.old_path or unit.path, set()).update(unit.old_lines)
+        new_covered.setdefault(unit.path, set()).update(unit.new_lines)
+    count = 0
+    for path in old_files.keys() | new_files.keys():
+        old, new = old_files.get(path, ""), new_files.get(path, "")
+        old_numbers, new_numbers = range(1, len(old.splitlines()) + 1), range(1, len(new.splitlines()) + 1)
+        for kind, old_line, new_line, _ in diff_rows(old, new, old_numbers, new_numbers):
+            if kind == "-" and old_line not in old_covered.get(path, ()):
+                count += 1
+            elif kind == "+" and new_line not in new_covered.get(path, ()):
+                count += 1
+    return count
 
 
 def report_data(analysis: Analysis) -> dict:
@@ -67,6 +89,7 @@ def report_data(analysis: Analysis) -> dict:
         "counts": {
             "units": len(analysis.units),
             "hidden": dict(Counter(u.noise for u in analysis.units if u.noise)),
+            "outside_lines": analysis.outside_lines,
         },
     }
 
@@ -129,7 +152,7 @@ def outline(units: list[Unit], ranked: dict) -> list[dict]:
                 "used_by": used_by.get(unit.qualname, []),
                 "ranking": (
                     {k: ranking[k] for k in ("tier", "attention", "summary")}
-                    | {"highlights": len(json.loads(ranking["highlights"] or "[]"))}
+                    | {"highlights": [h["note"] for h in json.loads(ranking["highlights"] or "[]")]}
                     if ranking
                     else None
                 ),
@@ -139,7 +162,7 @@ def outline(units: list[Unit], ranked: dict) -> list[dict]:
 
 
 def _changed_lines(unit):
-    return sum(1 for line in numbered_diff(unit.old_body, unit.new_body, [], [], 10**6).splitlines() if line[6:7] in "+-")
+    return sum(1 for row in diff_rows(unit.old_body, unit.new_body, [], []) if row[0] != " ")
 
 
 def _uses(units: list[Unit]) -> dict[str, list[str]]:

@@ -104,6 +104,7 @@ def _section_errors(i, sections, allowed):
 
 
 BLOCK_TYPES = ("text", "code", "units", "architecture")
+LEVELS = (1, 2, 3)  # short, medium, full; a block is in its level and every longer one
 
 
 def validate_walkthrough(blocks: object, units: dict[str, dict]) -> list[str]:
@@ -112,7 +113,9 @@ def validate_walkthrough(blocks: object, units: dict[str, dict]) -> list[str]:
     units maps each qualname to {"attention": read | skim | hide | hidden,
     "lines": file lines of the unit}. Every read unit must be shown in a
     code block and every skim unit must at least be listed, so that
-    reading the walkthrough covers the review.
+    reading the walkthrough covers the review. A block's level (1 when
+    left out) is the shortest walkthrough it is part of; the coverage
+    rules are for the full one.
     """
     if not isinstance(blocks, list) or not blocks:
         return ["walkthrough must be a non-empty list of blocks"]
@@ -120,6 +123,8 @@ def validate_walkthrough(blocks: object, units: dict[str, dict]) -> list[str]:
     for i, block in enumerate(blocks):
         where = f"walkthrough[{i}]"
         kind = block.get("type") if isinstance(block, dict) else None
+        if kind is not None and block.get("level", 1) not in LEVELS:
+            errors.append(f"{where}: level must be one of {', '.join(map(str, LEVELS))}")
         if kind not in BLOCK_TYPES:
             errors.append(f"{where}: type must be one of {', '.join(BLOCK_TYPES)}")
         elif kind == "text":
@@ -148,6 +153,8 @@ def validate_walkthrough(blocks: object, units: dict[str, dict]) -> list[str]:
                 if name not in units:
                     errors.append(f"{where}: unknown unit {name!r}")
             listed.update(names)
+    if not any(isinstance(b, dict) and b.get("level", 1) == 1 for b in blocks):
+        errors.append("walkthrough needs blocks of level 1, the short walkthrough")
     for name, unit in sorted(units.items()):
         if unit["attention"] == "read" and name not in shown:
             errors.append(f"read unit {name} is not shown in a code block")

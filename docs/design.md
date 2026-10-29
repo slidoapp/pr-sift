@@ -234,9 +234,33 @@ The analysis gives Claude an outline of all units with which changed
 units use each other, to start from the entry points. The walkthrough
 belongs to one head; a block whose unit changed since shows as stale.
 
-**Progress** counts changed lines as reviewed, skim (skim units and
-folded lines), hidden and left. The percentage is of the lines left to
-read.
+Each block has a **level**, the shortest of three walkthroughs it is
+part of: short, medium and full (everything the coverage rule asks
+for). The reader picks the length at the top of the tab; each shows its
+minutes to read, from the words of its text, highlight notes, section
+titles and listed summaries at 200 a minute and its lines of code as
+shown at 20 a minute. `ingest` holds the short walkthrough to 5 minutes
+and the medium one to 10, naming the longest blocks when one runs over,
+and prints the minutes of each. The tab opens at the longest length
+within ten minutes, and remembers the reader's choice per PR. The end
+card says how many units to read a shorter walkthrough leaves out.
+
+A code block showing a whole unit (no `lines`), as it is now, has a
+**Mark reviewed** button: it shows the unit's key lines, as its card
+does. A line range or a stale block has none.
+
+**Progress** counts changed lines as GitHub does, in three parts:
+
+- **to read:** the changed lines a read unit's key-lines view shows,
+  reviewed or left;
+- **skim:** all of a skim unit, and a read unit's folded lines and the
+  changed lines its key-lines view collapses, such as logging;
+- **hidden:** noise units, blank, comment and docstring lines in any
+  unit, and the lines between units (`outside_lines` in the analysis),
+  such as the blank lines between two functions.
+
+The percentage is of the lines to read. The report computes each
+unit's parts (`lines` in `/api/pr`), so the page only adds them up.
 
 ## LLM ranking
 

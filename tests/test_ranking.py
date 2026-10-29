@@ -122,6 +122,23 @@ def test_walkthrough():
     assert validate_walkthrough([], units) == ["walkthrough must be a non-empty list of blocks"]
 
 
+def test_walkthrough_levels():
+    from pr_sift.ranking import validate_walkthrough
+
+    units = {"m.run": {"attention": "read", "lines": {10}}, "m.helper": {"attention": "skim", "lines": {20}}}
+    # Coverage counts every level: the helper is only in the full walkthrough.
+    good = [
+        {"type": "text", "text": "Adds a runner.", "level": 1},
+        {"type": "code", "unit": "m.run", "level": 2},
+        {"type": "units", "title": "Helpers", "units": ["m.helper"], "level": 3},
+    ]
+    assert validate_walkthrough(good, units) == []
+    assert validate_walkthrough([{**good[0], "level": 4}, *good[1:]], units) == [
+        "walkthrough[0]: level must be one of 1, 2, 3",
+        "walkthrough needs blocks of level 1, the short walkthrough",
+    ]
+
+
 def test_highlights_and_sections_must_not_point_at_bracket_lines():
     unit = {"fingerprint": "a", "tier": "behavior", "reason": "r", "summary": "s"}
     lines = {"a": {10: "    return {", 11: "        k: v,", 12: "    }"}}

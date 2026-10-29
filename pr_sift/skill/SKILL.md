@@ -46,7 +46,8 @@ If `pr-sift` is missing, tell the user to install it with
      JSON fixture.
    - `outline`: every visible unit, including ones ranked before, with
      `uses` and `used_by` (which changed units it names, and which name
-     it) and its cached `ranking`, if any. Use it for the walkthrough.
+     it) and its cached `ranking`, if any, with its highlight notes.
+     Use it for the walkthrough.
 
    If `units` has more than about 60 entries, read it in parts, for
    example one package at a time with `jq '.units[] | select(.path |
@@ -67,11 +68,11 @@ If `pr-sift` is missing, tell the user to install it with
        {"name": "http client", "behavior": ["fetch() retries 429 and 5xx up to 3 times"]}
      ],
      "walkthrough": [
-       {"type": "text", "text": "### Retries for flaky requests\n\nWhat and why, in prose."},
-       {"type": "architecture"},
-       {"type": "code", "unit": "app.client.fetch"},
-       {"type": "code", "unit": "app.retry.with_retry", "lines": [12, 30]},
-       {"type": "units", "title": "Tests", "units": ["tests.test_retry.test_gives_up"]}
+       {"type": "text", "level": 1, "text": "### Retries for flaky requests\n\nWhat and why, in prose."},
+       {"type": "architecture", "level": 1},
+       {"type": "code", "level": 1, "unit": "app.client.fetch"},
+       {"type": "code", "level": 2, "unit": "app.retry.with_retry", "lines": [12, 30]},
+       {"type": "units", "level": 3, "title": "Tests", "units": ["tests.test_retry.test_gives_up"]}
      ],
      "units": [
        {
@@ -151,6 +152,33 @@ Blocks:
   `architecture.edges` or `external_added`/`external_removed` show a
   structural change; leave it out otherwise.
 
+Every block has a `level`: the shortest of three walkthroughs it is part
+of. The reader picks the length at the top of the tab, and the report
+shows how long each takes to read: its words (text, listed summaries,
+highlight notes and section titles) at 200 a minute, and its lines of
+code as shown at 20 a minute. `pr-sift ingest` holds the short one to 5
+minutes and the medium one to 10, and names the longest blocks when one
+runs over; the full one has no limit. Write the walkthrough as the full
+one, then mark what the shorter ones keep:
+
+- `1`, short (5 min): what and why, the shape, what callers see, the
+  entry point of the main path and the one or two units the change
+  turns on, and before merging. Pick code by how much it explains, not
+  by tier: often 2–4 code blocks, and a short `lines` range of a long
+  unit rather than all of it. Highlights of units the short walkthrough
+  doesn't show go in "Before merging", one line each with the unit's
+  name, so the risks are never left out.
+- `2`, medium (10 min): adds the rest of the main path and the
+  behavior that needs explaining, with the prose that ties it in.
+- `3`, full: adds everything else the coverage rules below ask for:
+  the remaining `read` units, `skim` units, and the "Also in this PR"
+  lists.
+
+Give a heading the level of the first block under it, and keep the
+prose around a code block at that block's level, so a shorter
+walkthrough has no paragraph about code it doesn't show. A small PR
+can put everything at level 1; the report then shows no choice.
+
 Structure, top-down, and only as deep as needed:
 
 1. **What and why**, 2–3 sentences, from the PR description and code.
@@ -166,11 +194,12 @@ Structure, top-down, and only as deep as needed:
 6. **Before merging**, when there is something: the open risks and to-dos
    in one list (highlights, TODO pins and the like from the description).
 
-How deep to go follows attention: every `read` unit (and any unit with
-highlights) gets a `code` block; every `skim` unit is in a `units`
-block or, if the story needs it, a `code` block; `hide` and noise units
-are left out or listed at most. `pr-sift ingest` rejects a walkthrough
-that leaves out a `read` or `skim` unit. Keep the prose short: a step is
+How deep the full walkthrough goes follows attention: every `read`
+unit (and any unit with highlights) gets a `code` block; every `skim`
+unit is in a `units` block or, if the story needs it, a `code` block;
+`hide` and noise units are left out or listed at most. `pr-sift ingest`
+rejects a walkthrough that leaves out a `read` or `skim` unit at every
+level, or that has no level-1 blocks. Keep the prose short: a step is
 1–3 sentences. Say what the code does and why it matters; don't narrate
 the code line by line, and don't repeat the summaries.
 

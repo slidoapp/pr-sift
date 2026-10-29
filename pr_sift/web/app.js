@@ -20,11 +20,11 @@ const OPEN_BY_DEFAULT = new Set(["architecture", "interface", "behavior", "unran
 const GROUPS = [
   {
     key: "read", label: "Read", desc: "Logic and anything that can hide a mistake",
-    has: (u) => isRead(u), lines: (u) => u.changed_lines - foldedLines(u),
+    has: (u) => isRead(u), lines: (u) => u.lines.read,
   },
   {
     key: "skim", label: "Skim", desc: "Repetitive or low-risk: the summary is enough",
-    has: (u) => !isHidden(u) && u.attention === "skim", lines: (u) => u.changed_lines,
+    has: (u) => !isHidden(u) && u.attention === "skim", lines: (u) => u.lines.skim,
   },
   {
     key: "hidden", label: "Hidden", desc: "Noise, or nothing to review",
@@ -83,6 +83,7 @@ const ui = {
   // The review being submitted: its event and summary, and the preview
   // the server made of it, which posting must match.
   submit: { event: "COMMENT", body: "", includeOrphaned: false, preview: null, busy: false, error: null, posted: null },
+  level: null, // the walkthrough's length: blocks of this level and below show
 };
 const sockets = new Map(); // question id -> EventSource
 
@@ -231,18 +232,21 @@ function renderHeader() {
 
 const foldedLines = (u) => u.folds.reduce((n, f) => n + f.changed_lines, 0);
 
-// Changed lines of the whole PR: to read (reviewed or left), to skim
-// (skim units and folded lines), and hidden by the noise rules.
+// Changed lines of the whole PR, as GitHub counts them: to read (the key
+// lines of read units, reviewed or left), to skim (skim units, and the
+// folded and collapsed lines of read units), and hidden (noise, blank,
+// comment and docstring lines, and the lines between units).
 function lineStats() {
-  const sum = (units, lines = (u) => u.changed_lines) => units.reduce((n, u) => n + lines(u), 0);
+  const sum = (units, part) => units.reduce((n, u) => n + u.lines[part], 0);
   const read = data.units.filter(isRead);
-  const toRead = (u) => u.changed_lines - foldedLines(u);
-  const reviewed = sum(read.filter((u) => u.state === "seen"), toRead);
-  const left = sum(read.filter((u) => u.state !== "seen"), toRead);
+  const reviewed = sum(read.filter((u) => u.state === "seen"), "read");
+  const left = sum(read.filter((u) => u.state !== "seen"), "read");
+  const quiet = sum(data.units.filter((u) => !isHidden(u)), "hidden") + (data.outside_lines || 0);
   return {
-    total: sum(data.units),
-    hidden: sum(data.units.filter(isHidden)),
-    skim: sum(data.units.filter((u) => !isHidden(u) && u.attention === "skim")) + sum(read, foldedLines),
+    total: data.units.reduce((n, u) => n + u.changed_lines, 0) + (data.outside_lines || 0),
+    hidden: sum(data.units, "hidden") + (data.outside_lines || 0),
+    quiet,
+    skim: sum(data.units, "skim"),
     reviewed,
     left,
     read: reviewed + left,
@@ -266,7 +270,7 @@ function renderProgress() {
   const n = (value) => value.toLocaleString();
   document.getElementById("progress").title =
     `Of ${n(lines.total)} changed lines: ${n(lines.read)} to read (${n(lines.reviewed)} reviewed, ` +
-    `${n(lines.left)} left), ${n(lines.skim)} to skim, ${n(lines.hidden)} hidden (noise, or nothing to review). ` +
+    `${n(lines.left)} left), ${n(lines.skim)} to skim, ${n(lines.hidden)} hidden (noise, blank lines and comments). ` +
     `${seen} of ${units.length} units reviewed.`;
   document.getElementById("tab-changes").classList.toggle("done", lines.read > 0 && lines.left === 0);
 }
@@ -328,7 +332,9 @@ function renderWalkthrough() {
 
   cards.push(prThreads());
   if (summary?.walkthrough?.length) {
-    cards.push(el("article", { class: "card story" }, stale, summary.walkthrough.map(storyBlockWithThreads)));
+    const level = walkthroughLevel();
+    cards.push(el("article", { class: "card story" }, lengthBar(level), stale,
+      summary.walkthrough.map((block, index) => (block.level <= level ? storyBlockWithThreads(block, index) : null))));
   } else if (summary) {
     cards.push(el("div", { class: "card" }, el("h2", { text: "Summary" }), el("p", { class: "lead" }, rich(summary.overview)), stale));
   } else {
@@ -354,6 +360,53 @@ function renderWalkthrough() {
   cards.push(nextStepCard());
   panel.replaceChildren(...cards);
   for (const diagram of panel.querySelectorAll(".story .diagram")) drawDiagram(diagram, "story-graph");
+}
+
+// The walkthrough's length: the reader's choice for this PR, else the
+// longest that reads in about ten minutes.
+function walkthroughLevel() {
+  const levels = data.summary?.levels || [];
+  if (!levels.length) return 1;
+  if (ui.level === null) {
+    try {
+      ui.level = Number(localStorage.getItem(levelKey())) || null;
+    } catch {
+      // Storage may be unavailable; use the default.
+    }
+  }
+  if (!levels.some((lv) => lv.level === ui.level)) ui.level = (levels.find((lv) => lv.default) || levels[0]).level;
+  return ui.level;
+}
+
+const levelKey = () => `pr-sift:level:${data.pr.repo}#${data.pr.number}`;
+
+function setLevel(level) {
+  ui.level = level;
+  try {
+    localStorage.setItem(levelKey(), String(level));
+  } catch {
+    // Ignore.
+  }
+  renderWalkthrough();
+}
+
+// Short, medium or full, with the minutes each takes to read.
+function lengthBar(level) {
+  const levels = data.summary.levels || [];
+  if (levels.length < 2) {
+    return levels.length ? el("p", { class: "story-length muted", text: `About ${levels[0].minutes} min to read` }) : null;
+  }
+  return el("div", { class: "story-length" },
+    el("div", { class: "segmented small", role: "group", "aria-label": "Walkthrough length" },
+      levels.map((lv) =>
+        el("button", {
+          "aria-pressed": String(lv.level === level),
+          title: `About ${lv.minutes} min to read`,
+          onclick: () => setLevel(lv.level),
+        }, `${lv.name} `, el("span", { class: "count", text: `~${lv.minutes} min` })),
+      ),
+    ),
+  );
 }
 
 // A walkthrough block with its button to ask about it, and its threads.
@@ -496,6 +549,15 @@ function storyCode(block, index) {
       unitLink(u.qualname, el("code", { class: "inline", text: shortName(u) })),
       block.lines && el("span", { class: "muted", text: `lines ${block.lines[0]}–${block.lines[1]}` }),
       block.stale && el("span", { class: "chip changed", text: "changed since this was written" }),
+      // Its key lines are what the card shows too, so it can be reviewed
+      // here; a line range or stale code can't.
+      !block.lines && !block.stale && !isHidden(u) && el("button", {
+        class: `icon-button review story-review ${u.state === "seen" ? "on" : ""}`,
+        title: u.state === "seen" ? "Reviewed: click to undo" : "Mark this unit reviewed",
+        "aria-pressed": String(u.state === "seen"),
+        text: u.state === "seen" ? "✓ Reviewed" : "Mark reviewed",
+        onclick: () => updateReview(u, { reviewed: u.state !== "seen" }),
+      }),
     ),
     renderDiff(rows, u.language, `story:${index}`, u.folds, u.highlights, keyLines, sections, u.qualname),
   );
@@ -539,7 +601,16 @@ function statsRow() {
 // read.
 function nextStepCard() {
   const left = data.units.filter((u) => isRead(u) && u.state !== "seen").length;
+  const level = walkthroughLevel();
+  const levels = data.summary?.levels || [];
+  const shownUnits = new Set((data.summary?.walkthrough || []).filter((b) => b.type === "code" && b.level <= level).map((b) => b.unit));
+  const notShown = data.units.filter((u) => isRead(u) && !shownUnits.has(u.qualname)).length;
+  const longest = levels[levels.length - 1];
   return progressCard(data.units.filter(isHidden), "Next: review the changes",
+    notShown > 0 && longest && level < longest.level && el("p", { class: "muted" },
+      `This walkthrough leaves out the code of ${plural(notShown, "unit")} to read; they're in the Changes tab. `,
+      el("button", { class: "link-button", text: `Show the ${longest.name.toLowerCase()} walkthrough (~${longest.minutes} min)`, onclick: () => setLevel(longest.level) }),
+    ),
     el("div", { class: "next-foot" },
       el("span", { class: "muted", text: left
         ? `${plural(left, "unit")} to read, the most important first. Mark each one reviewed as you go.`
@@ -575,7 +646,7 @@ function continueReview() {
   if (next) setFocus(next.dataset.qualname);
 }
 
-function progressCard(hidden, title, foot) {
+function progressCard(hidden, title, ...foot) {
   const lines = lineStats();
   const n = (value) => value.toLocaleString();
   const reasons = {};
@@ -596,17 +667,22 @@ function progressCard(hidden, title, foot) {
       el("span", {}, el("i", { class: "dot", style: { background: "var(--border-strong)" } }),
         el("b", { text: `${percent(lines.left, lines.total)}%` }), ` left to read (${n(lines.left)} lines)`),
       el("span", {}, el("i", { class: "dot", style: { background: "var(--tier-skim)" } }),
-        el("b", { text: `${percent(lines.skim, lines.total)}%` }), ` to skim: folded or summarized (${n(lines.skim)} lines)`),
+        el("b", { text: `${percent(lines.skim, lines.total)}%` }), ` to skim: folded, collapsed or summarized (${n(lines.skim)} lines)`),
       el("span", {}, el("i", { class: "dot", style: { background: "var(--tier-hidden)" } }),
-        el("b", { text: `${percent(lines.hidden, lines.total)}%` }), ` hidden: noise or nothing to review (${n(lines.hidden)} lines)`),
+        el("b", { text: `${percent(lines.hidden, lines.total)}%` }), ` hidden: noise, blank lines and comments (${n(lines.hidden)} lines)`),
       el("span", { class: "muted", text: `of ${n(lines.total)} changed lines` }),
     ),
-    hidden.length > 0 && el("div", { class: "hidden-breakdown" },
+    (hidden.length > 0 || lines.quiet > 0) && el("div", { class: "hidden-breakdown" },
       Object.entries(reasons)
         .sort((a, b) => b[1].lines - a[1].lines)
         .map(([reason, r]) =>
           el("span", { class: "chip", text: `${NOISE_SHORT[reason] || reason}: ${plural(r.units, "unit")}, ${plural(r.lines, "line")}` }),
         ),
+      lines.quiet > 0 && el("span", {
+        class: "chip",
+        title: "Blank, comment and docstring lines in the units to read or skim, and blank lines between units",
+        text: `blank lines, comments and docstrings: ${plural(lines.quiet, "line")}`,
+      }),
     ),
     foot,
   );
@@ -1627,6 +1703,8 @@ function jumpTo(anchor) {
     revealUnit(anchor.qualname);
   } else {
     selectTab("walkthrough");
+    const block = anchor.kind === "walkthrough" && data.summary?.walkthrough?.[anchor.block];
+    if (block && block.level > walkthroughLevel()) setLevel(block.level);
     const target = anchor.kind === "walkthrough"
       ? document.querySelector(`#panel-walkthrough [data-block="${anchor.block}"]`)
       : document.querySelector("#panel-walkthrough .pr-threads");

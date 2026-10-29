@@ -302,3 +302,74 @@ def test_highlights_follow_their_unit_when_it_moves(tmp_path, monkeypatch):
     pr_id = store.save_analysis("github.com/o/r", 1, {"title": "T"}, classify(diff_files(BASE, moved)), {})
     view = next(u for u in page_data(store, pr_id)["units"] if u["qualname"] == "pkg.mod.f")
     assert view["highlights"] == [{"note": "n", "side": "new", "line": line + 3}]
+
+
+def test_changed_lines_of_the_outline_leave_out_gaps():
+    from pr_sift.analysis import _changed_lines
+
+    old = {"m.py": "def f():\n" + "".join(f"    x{i} = {i}\n" for i in range(12))}
+    new = {"m.py": old["m.py"].replace("x0 = 0", "x0 = 1").replace("x11 = 11", "x11 = 2")}
+    [u] = classify(diff_files(old, new))
+    assert _changed_lines(u) == 4
+
+
+def test_lines_outside_units_are_counted():
+    from pr_sift.analysis import outside_lines
+
+    old = {"m.py": "def f():\n    return 1\n"}
+    new = {"m.py": "def f():\n    return 1\n\n\n# Helpers\n\n\ndef g():\n    return 2\n"}
+    units = classify(diff_files(old, new))
+    # The comment belongs to g; the blank lines around it to no unit.
+    assert outside_lines(old, new, units) == 4
+
+
+def test_line_counts_follow_what_the_key_lines_view_shows():
+    from pr_sift.report import key_lines, line_counts
+
+    old_body = "def f(x):\n    return x\n"
+    new_body = 'def f(x):\n    """Do f."""\n    # Log it.\n    logger.info(x)\n\n    z = x + 1\n    return x * 2\n'
+    unit_row = {"path": "m.py", "kind": "function", "old_body": old_body, "new_body": new_body}
+    old_lines, new_lines = [1, 2], list(range(1, 8))
+    diff = diff_rows(old_body, new_body, old_lines, new_lines)
+    keys = key_lines(unit_row, old_lines, new_lines, diff)
+
+    def counts(attention, highlights=()):
+        return line_counts(unit_row, attention, diff, old_lines, new_lines, keys, list(highlights), [], [])
+
+    # Docstring, comment and blank line are hidden; the log line and the
+    # plain assignment collapse, so they're skimmed; the returns are read.
+    assert counts("read") == {"read": 2, "skim": 2, "hidden": 3}
+    assert counts("read", [{"line": 4, "note": "n"}]) == {"read": 3, "skim": 1, "hidden": 3}
+    assert counts("skim") == {"read": 0, "skim": 4, "hidden": 3}
+    assert counts("hidden") == {"read": 0, "skim": 0, "hidden": 7}
+
+
+def test_walkthrough_levels_and_minutes():
+    from pr_sift.report import levels, words
+
+    assert words("See [`run`](https://x.y/z), **twice**.\n\n- one-off it's") == 5
+    blocks = [
+        {"level": 1, "words": 400, "code_lines": 0},
+        {"level": 2, "words": 0, "code_lines": 200},
+        {"level": 3, "words": 1000, "code_lines": 0},
+    ]
+    # Each level counts the blocks below it; the longest one within ten
+    # minutes opens first.
+    assert levels(blocks) == [
+        {"level": 1, "name": "Short", "minutes": 2, "default": True},
+        {"level": 2, "name": "Medium", "minutes": 12, "default": False},
+        {"level": 3, "name": "Full", "minutes": 17, "default": False},
+    ]
+    assert [lv["default"] for lv in levels(blocks[:1] + [{**blocks[1], "code_lines": 40}])] == [False, True]
+
+
+def test_short_and_medium_walkthroughs_must_fit_their_minutes():
+    from pr_sift.report import level_errors
+
+    store = Store()
+    pr_id = analyze(store, FIRST)
+    long_text = {"type": "text", "text": "word " * 1200}  # six minutes
+    assert level_errors(store, pr_id, [{"type": "text", "text": "Intro"}, {**long_text, "level": 3}]) == []
+    [error] = level_errors(store, pr_id, [{"type": "text", "text": "Intro"}, {**long_text, "level": 1}])
+    assert error.startswith("the short walkthrough (levels up to 1) takes about 6 min to read, more than 5:")
+    assert error.endswith("walkthrough[1] (~6.0 min), walkthrough[0] (~0.0 min)")
