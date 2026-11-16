@@ -182,7 +182,7 @@ class Sifts:
         if job.get("cancelled"):
             return status | {"state": "cancelled"}
         if result is not None and not result.get("is_error"):
-            return status | {"state": "done"}
+            return status | {"state": "done", "result": result.get("result") or ""}
         if result is not None:
             error = result.get("result") or result.get("subtype") or "the agent failed"
         else:
@@ -222,6 +222,20 @@ def read_log(path: Path) -> tuple[str | None, dict | None]:
             arg = str(given.get("command") or given.get("file_path") or "")
             step = next((text for matches, text in STEPS if matches(block.get("name"), arg)), step)
     return step, result
+
+
+def _checked(sift: dict, row, data: dict | None) -> dict:
+    """A sift whose agent finished without an error, but which didn't
+    analyze and rank the PR, failed: the agent gave up, say when gh
+    can't see the repository, and its answer says why."""
+    if sift["state"] != "done":
+        return sift
+    result = sift.pop("result", "")
+    analyzed = row is not None and (row["analyzed_at"] or "") >= sift["started_at"]
+    ranked = data is not None and data["summary"] is not None and not data["summary"]["stale"]
+    if analyzed and ranked:
+        return sift
+    return sift | {"state": "failed", "error": result or "the agent finished without ranking the PR"}
 
 
 def _alive(pid: int) -> bool:
@@ -301,10 +315,13 @@ class Host:
         with "check_head", whether the PR moved on since the analysis."""
         status = {"pr": str(pr), "sift": self.sifts.status(pr)}
         row = self._row(pr)
+        data = None
+        if row is not None:
+            with self.store.lock:
+                data = page_data(self.store, row["id"])
+        status["sift"] = _checked(status["sift"], row, data)
         if row is None:
             return status | {"analyzed": False}
-        with self.store.lock:
-            data = page_data(self.store, row["id"])
         # Hidden as the report hides them: noise, and what Claude hid.
         units = [u for u in data["units"] if u["attention"] not in ("hidden", "hide")]
         status |= {

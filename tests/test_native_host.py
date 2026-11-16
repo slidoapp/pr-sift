@@ -139,6 +139,19 @@ def test_one_sift_at_a_time_and_cancel(tmp_path, sifter, monkeypatch):
     assert sifts.cancel(REF)["state"] == "cancelled"
 
 
+def test_a_sift_that_stored_nothing_failed(tmp_path, sifter):
+    # The agent can finish without an error and still give up, say when
+    # gh can't see the repository: its answer is why the sift failed.
+    sent, send = replies()
+    host = Host(send, Store(), sifter)
+    host.sifts = Sifts(sifter, tmp_path / "sifts")
+    host.sifts.start(REF)
+    wait_for(host.sifts, "done")
+    host.handle({"id": 1, "type": "status", "pr": PR})
+    assert sent[0]["sift"]["state"] == "failed" and sent[0]["sift"]["error"] == "done"
+    assert not sent[0]["analyzed"]
+
+
 def test_status_of_a_pr_never_sifted(sifter, tmp_path):
     sent, send = replies()
     host = Host(send, Store(), sifter)
